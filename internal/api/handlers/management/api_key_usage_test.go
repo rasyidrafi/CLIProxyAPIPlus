@@ -52,7 +52,12 @@ func TestGetAPIKeyUsage_GroupsByProviderAndAPIKey(t *testing.T) {
 	manager.MarkResult(context.Background(), coreauth.Result{AuthID: "codex-auth", Provider: "codex", Model: "gpt-5", Success: false})
 	manager.MarkResult(context.Background(), coreauth.Result{AuthID: "claude-auth", Provider: "claude", Model: "claude-4", Success: true})
 
-	h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: t.TempDir()}, manager)
+	h := NewHandlerWithoutConfigFilePath(&config.Config{
+		AuthDir: t.TempDir(),
+		APIKeyMetadata: []config.APIKeyMetadataEntry{
+			{Fingerprint: config.APIKeyFingerprint("codex-key"), Name: "team-a"},
+		},
+	}, manager)
 
 	rec := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(rec)
@@ -73,6 +78,15 @@ func TestGetAPIKeyUsage_GroupsByProviderAndAPIKey(t *testing.T) {
 	if codexEntry.Success != 1 || codexEntry.Failed != 1 {
 		t.Fatalf("codex totals = %d/%d, want 1/1", codexEntry.Success, codexEntry.Failed)
 	}
+	if codexEntry.DisplayName != "team-a" {
+		t.Fatalf("codex display name = %q, want %q", codexEntry.DisplayName, "team-a")
+	}
+	if codexEntry.Fingerprint != config.APIKeyFingerprint("codex-key") {
+		t.Fatalf("codex fingerprint = %q, want %q", codexEntry.Fingerprint, config.APIKeyFingerprint("codex-key"))
+	}
+	if codexEntry.MaskedKey != "code******ey" {
+		t.Fatalf("codex masked key = %q, want %q", codexEntry.MaskedKey, "code******ey")
+	}
 	if len(codexEntry.RecentRequests) != 20 {
 		t.Fatalf("codex buckets len = %d, want 20", len(codexEntry.RecentRequests))
 	}
@@ -84,6 +98,9 @@ func TestGetAPIKeyUsage_GroupsByProviderAndAPIKey(t *testing.T) {
 	claudeEntry := payload["claude"]["https://claude.example.com|claude-key"]
 	if claudeEntry.Success != 1 || claudeEntry.Failed != 0 {
 		t.Fatalf("claude totals = %d/%d, want 1/0", claudeEntry.Success, claudeEntry.Failed)
+	}
+	if claudeEntry.DisplayName != "" {
+		t.Fatalf("claude display name = %q, want empty", claudeEntry.DisplayName)
 	}
 	if len(claudeEntry.RecentRequests) != 20 {
 		t.Fatalf("claude buckets len = %d, want 20", len(claudeEntry.RecentRequests))

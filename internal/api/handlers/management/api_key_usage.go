@@ -10,6 +10,9 @@ import (
 )
 
 type apiKeyUsageEntry struct {
+	Fingerprint    string                          `json:"fingerprint,omitempty"`
+	MaskedKey      string                          `json:"masked_key,omitempty"`
+	DisplayName    string                          `json:"display_name,omitempty"`
 	Success        int64                          `json:"success"`
 	Failed         int64                          `json:"failed"`
 	RecentRequests []coreauth.RecentRequestBucket `json:"recent_requests"`
@@ -56,6 +59,13 @@ func (h *Handler) GetAPIKeyUsage(c *gin.Context) {
 		return
 	}
 
+	h.mu.Lock()
+	var metadataLookup map[string]string
+	if h.cfg != nil {
+		metadataLookup = buildAPIKeyMetadataLookup(h.cfg.APIKeyMetadata)
+	}
+	h.mu.Unlock()
+
 	now := time.Now()
 	out := make(map[string]map[string]apiKeyUsageEntry)
 	for _, auth := range manager.List() {
@@ -78,6 +88,7 @@ func (h *Handler) GetAPIKeyUsage(c *gin.Context) {
 			}
 		}
 		compositeKey := baseURL + "|" + apiKey
+		fingerprint := fingerprintFromCompositeKey(compositeKey)
 		provider := strings.ToLower(strings.TrimSpace(auth.Provider))
 		if provider == "" {
 			provider = "unknown"
@@ -97,6 +108,9 @@ func (h *Handler) GetAPIKeyUsage(c *gin.Context) {
 			continue
 		}
 		providerBucket[compositeKey] = apiKeyUsageEntry{
+			Fingerprint:    fingerprint,
+			MaskedKey:      maskedAPIKey(apiKey),
+			DisplayName:    resolveAPIKeyDisplayName(metadataLookup, fingerprint),
 			Success:        auth.Success,
 			Failed:         auth.Failed,
 			RecentRequests: recent,

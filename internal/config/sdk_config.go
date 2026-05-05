@@ -4,6 +4,13 @@
 // debug settings, proxy configuration, and API keys.
 package config
 
+// APIKeyMetadataEntry stores optional user-facing metadata for a client API key.
+// Metadata is keyed strictly by the stable short fingerprint used by usage stats.
+type APIKeyMetadataEntry struct {
+	Fingerprint string `yaml:"fingerprint,omitempty" json:"fingerprint,omitempty"`
+	Name        string `yaml:"name" json:"name"`
+}
+
 // SDKConfig represents the application's configuration, loaded from a YAML file.
 type SDKConfig struct {
 	// ProxyURL is the URL of an optional proxy server to use for outbound requests.
@@ -33,6 +40,9 @@ type SDKConfig struct {
 
 	// APIKeys is a list of keys for authenticating clients to this proxy server.
 	APIKeys []string `yaml:"api-keys" json:"api-keys"`
+
+	// APIKeyMetadata stores optional display labels for top-level client API keys.
+	APIKeyMetadata []APIKeyMetadataEntry `yaml:"api-key-metadata,omitempty" json:"api-key-metadata,omitempty"`
 
 	// PassthroughHeaders controls whether upstream response headers are forwarded to downstream clients.
 	// Default is false (disabled).

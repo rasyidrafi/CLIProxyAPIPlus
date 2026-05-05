@@ -104,8 +104,36 @@ func (h *Handler) deleteFromStringList(c *gin.Context, target *[]string, after f
 	c.JSON(400, gin.H{"error": "missing index or value"})
 }
 
+func (h *Handler) readAPIKeyMetadataBody(c *gin.Context) ([]config.APIKeyMetadataEntry, bool) {
+	data, err := c.GetRawData()
+	if err != nil {
+		c.JSON(400, gin.H{"error": "failed to read body"})
+		return nil, false
+	}
+
+	var arr []config.APIKeyMetadataEntry
+	if err = json.Unmarshal(data, &arr); err != nil {
+		var obj struct {
+			Items []config.APIKeyMetadataEntry `json:"items"`
+		}
+		if err2 := json.Unmarshal(data, &obj); err2 != nil {
+			c.JSON(400, gin.H{"error": "invalid body"})
+			return nil, false
+		}
+		arr = obj.Items
+	}
+
+	arr = config.NormalizeAPIKeyMetadata(arr)
+	return arr, true
+}
+
 // api-keys
-func (h *Handler) GetAPIKeys(c *gin.Context) { c.JSON(200, gin.H{"api-keys": h.cfg.APIKeys}) }
+func (h *Handler) GetAPIKeys(c *gin.Context) {
+	c.JSON(200, gin.H{
+		"api-keys":         h.cfg.APIKeys,
+		"api-key-metadata": config.NormalizeAPIKeyMetadata(h.cfg.APIKeyMetadata),
+	})
+}
 func (h *Handler) PutAPIKeys(c *gin.Context) {
 	h.putStringList(c, func(v []string) {
 		h.cfg.APIKeys = append([]string(nil), v...)
@@ -116,6 +144,103 @@ func (h *Handler) PatchAPIKeys(c *gin.Context) {
 }
 func (h *Handler) DeleteAPIKeys(c *gin.Context) {
 	h.deleteFromStringList(c, &h.cfg.APIKeys, func() {})
+}
+
+func (h *Handler) GetAPIKeyMetadata(c *gin.Context) {
+	c.JSON(200, gin.H{"api-key-metadata": config.NormalizeAPIKeyMetadata(h.cfg.APIKeyMetadata)})
+}
+
+func (h *Handler) PutAPIKeyMetadata(c *gin.Context) {
+	arr, ok := h.readAPIKeyMetadataBody(c)
+	if !ok {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cfg.APIKeyMetadata = arr
+	h.persistLocked(c)
+}
+
+func (h *Handler) PatchAPIKeyMetadata(c *gin.Context) {
+	var body struct {
+		Index *int                        `json:"index"`
+		Value *config.APIKeyMetadataEntry `json:"value"`
+		Match *string                     `json:"match"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Value == nil {
+		c.JSON(400, gin.H{"error": "invalid body"})
+		return
+	}
+
+	normalizedValues := config.NormalizeAPIKeyMetadata([]config.APIKeyMetadataEntry{*body.Value})
+	if len(normalizedValues) == 0 {
+		c.JSON(400, gin.H{"error": "invalid metadata entry"})
+		return
+	}
+	value := normalizedValues[0]
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	targetIndex := -1
+	if body.Index != nil && *body.Index >= 0 && *body.Index < len(h.cfg.APIKeyMetadata) {
+		targetIndex = *body.Index
+	}
+	if targetIndex == -1 && body.Match != nil {
+		match := strings.ToLower(strings.TrimSpace(*body.Match))
+		if match != "" {
+			for index, entry := range config.NormalizeAPIKeyMetadata(h.cfg.APIKeyMetadata) {
+				if entry.Fingerprint == match || strings.EqualFold(entry.Name, match) {
+					targetIndex = index
+					break
+				}
+			}
+		}
+	}
+
+	if targetIndex >= 0 && targetIndex < len(h.cfg.APIKeyMetadata) {
+		h.cfg.APIKeyMetadata[targetIndex] = value
+	} else {
+		h.cfg.APIKeyMetadata = append(h.cfg.APIKeyMetadata, value)
+	}
+	h.cfg.APIKeyMetadata = config.NormalizeAPIKeyMetadata(h.cfg.APIKeyMetadata)
+	h.persistLocked(c)
+}
+
+func (h *Handler) DeleteAPIKeyMetadata(c *gin.Context) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	targetIndex := -1
+	if idxStr := c.Query("index"); idxStr != "" {
+		var idx int
+		_, err := fmt.Sscanf(idxStr, "%d", &idx)
+		if err == nil && idx >= 0 && idx < len(h.cfg.APIKeyMetadata) {
+			targetIndex = idx
+		}
+	}
+	if targetIndex == -1 {
+		match := strings.ToLower(strings.TrimSpace(c.Query("fingerprint")))
+		if match == "" {
+			match = strings.ToLower(strings.TrimSpace(c.Query("name")))
+		}
+		if match != "" {
+			for index, entry := range config.NormalizeAPIKeyMetadata(h.cfg.APIKeyMetadata) {
+				if entry.Fingerprint == match || strings.EqualFold(entry.Name, match) {
+					targetIndex = index
+					break
+				}
+			}
+		}
+	}
+	if targetIndex == -1 {
+		c.JSON(400, gin.H{"error": "missing index, fingerprint, or name"})
+		return
+	}
+
+	h.cfg.APIKeyMetadata = append(h.cfg.APIKeyMetadata[:targetIndex], h.cfg.APIKeyMetadata[targetIndex+1:]...)
+	h.cfg.APIKeyMetadata = config.NormalizeAPIKeyMetadata(h.cfg.APIKeyMetadata)
+	h.persistLocked(c)
 }
 
 // gemini-api-key: []GeminiKey
